@@ -1,0 +1,322 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MetaPulse</title>
+<style>
+:root {
+  color-scheme: dark;
+  font-family: Arial, Helvetica, sans-serif;
+}
+
+html,
+body {
+  margin: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: #030306;
+}
+
+canvas {
+  width: 100vw;
+  height: 100vh;
+  display: block;
+}
+
+#hud {
+  position: fixed;
+  top: 12px;
+  left: 12px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: #b9fff9;
+  font-size: 14px;
+  text-shadow: 0 0 12px rgba(0, 255, 255, 0.85);
+  pointer-events: none;
+}
+
+#mode {
+  color: #ffef8a;
+}
+
+#start {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  border: 0;
+  color: white;
+  background:
+    radial-gradient(circle at 50% 45%, rgba(0, 255, 209, 0.2), transparent 32%),
+    radial-gradient(circle at 70% 60%, rgba(255, 54, 168, 0.2), transparent 28%),
+    #030306;
+  font: 700 clamp(20px, 5vw, 44px) Arial, Helvetica, sans-serif;
+  cursor: pointer;
+}
+
+#start span {
+  padding: 18px 24px;
+  border: 1px solid rgba(185, 255, 249, 0.45);
+  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.42);
+  box-shadow: 0 0 30px rgba(0, 255, 255, 0.22);
+}
+
+#start[hidden] {
+  display: none;
+}
+</style>
+</head>
+<body>
+<div id="hud">
+  <strong>MetaPulse Visualizer</strong>
+  <span id="mode">Tunnel</span>
+</div>
+
+<button id="start" type="button">
+  <span>Start Audio</span>
+</button>
+
+<canvas id="canvas"></canvas>
+
+<script>
+const canvas = document.getElementById("canvas");
+const ctx = canvas.getContext("2d");
+const startButton = document.getElementById("start");
+const modeLabel = document.getElementById("mode");
+
+const modes = ["Tunnel", "Spectrum", "Pulse Field"];
+const themes = [
+  { base: 178, accent: 315 },
+  { base: 42, accent: 205 },
+  { base: 128, accent: 285 }
+];
+
+let analyser;
+let dataArray;
+let audioContext;
+let modeIndex = 0;
+let themeIndex = 0;
+let frozen = false;
+let rings = [];
+let particles = [];
+let bassCooldown = 0;
+
+function resizeCanvas() {
+  const ratio = window.devicePixelRatio || 1;
+  canvas.width = Math.floor(window.innerWidth * ratio);
+  canvas.height = Math.floor(window.innerHeight * ratio);
+  ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+}
+
+function averageRange(start, end) {
+  let total = 0;
+  for (let i = start; i < end; i++) {
+    total += dataArray[i] || 0;
+  }
+  return total / Math.max(1, end - start);
+}
+
+async function startAudio() {
+  const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+  audioContext = new AudioContext();
+  const source = audioContext.createMediaStreamSource(stream);
+
+  analyser = audioContext.createAnalyser();
+  analyser.fftSize = 512;
+  analyser.smoothingTimeConstant = 0.78;
+  source.connect(analyser);
+
+  dataArray = new Uint8Array(analyser.frequencyBinCount);
+  startButton.hidden = true;
+  animate();
+}
+
+function spawnRing(bassEnergy) {
+  const theme = themes[themeIndex];
+  rings.push({
+    radius: 50 + bassEnergy * 0.5,
+    alpha: 0.9,
+    hue: theme.accent
+  });
+}
+
+function seedParticles() {
+  particles = Array.from({ length: 160 }, () => ({
+    angle: Math.random() * Math.PI * 2,
+    distance: 20 + Math.random() * 680,
+    speed: 0.35 + Math.random() * 1.4,
+    size: 1
+  }));
+}
+
+function drawTunnel(width, height, bassEnergy, midEnergy) {
+  const cx = width / 2;
+  const cy = height / 2;
+  const theme = themes[themeIndex];
+  const tunnelRadius = 50 + bassEnergy * 0.5;
+
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.strokeStyle = `hsla(${theme.base}, 100%, 58%, 0.34)`;
+  ctx.lineWidth = 2;
+
+  for (let i = 0; i < 18; i++) {
+    const radius = tunnelRadius + i * 32 + Math.sin(Date.now() / 520 + i) * 10;
+    ctx.beginPath();
+    ctx.arc(0, 0, radius, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+
+  for (const particle of particles) {
+    const frequency = dataArray[Math.floor((particle.distance / 700) * dataArray.length)] || 0;
+    particle.size = 1 + frequency * 0.035;
+    particle.distance -= particle.speed + bassEnergy * 0.016;
+
+    if (particle.distance < 10) {
+      particle.distance = Math.max(width, height) * 0.7;
+      particle.angle = Math.random() * Math.PI * 2;
+    }
+
+    const x = Math.cos(particle.angle + midEnergy * 0.001) * particle.distance;
+    const y = Math.sin(particle.angle + midEnergy * 0.001) * particle.distance;
+    ctx.fillStyle = `hsla(${theme.accent + frequency}, 100%, 62%, 0.75)`;
+    ctx.beginPath();
+    ctx.arc(x, y, particle.size, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+function drawSpectrum(width, height) {
+  const theme = themes[themeIndex];
+  const barWidth = width / dataArray.length;
+
+  for (let i = 0; i < dataArray.length; i++) {
+    const h = dataArray[i];
+    ctx.fillStyle = `hsl(${theme.base + h * 1.4}, 100%, 52%)`;
+    ctx.fillRect(i * barWidth, height - h * 2, Math.max(1, barWidth - 1), h * 2);
+  }
+}
+
+function drawPulseField(width, height, bassEnergy) {
+  const theme = themes[themeIndex];
+  const cols = 24;
+  const rows = 14;
+  const cellW = width / cols;
+  const cellH = height / rows;
+
+  for (let y = 0; y < rows; y++) {
+    for (let x = 0; x < cols; x++) {
+      const index = Math.floor(((x + y * cols) / (cols * rows)) * dataArray.length);
+      const energy = dataArray[index] || 0;
+      const radius = 2 + energy * 0.08 + bassEnergy * 0.012;
+      ctx.fillStyle = `hsla(${theme.base + energy}, 100%, 58%, ${0.25 + energy / 360})`;
+      ctx.beginPath();
+      ctx.arc(x * cellW + cellW / 2, y * cellH + cellH / 2, radius, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+}
+
+function drawRings(width, height) {
+  const cx = width / 2;
+  const cy = height / 2;
+
+  rings = rings.filter((ring) => ring.alpha > 0.02);
+  for (const ring of rings) {
+    ctx.strokeStyle = `hsla(${ring.hue}, 100%, 64%, ${ring.alpha})`;
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.arc(cx, cy, ring.radius, 0, Math.PI * 2);
+    ctx.stroke();
+    ring.radius += 7;
+    ring.alpha *= 0.93;
+  }
+}
+
+function animate() {
+  requestAnimationFrame(animate);
+  if (frozen || !analyser) return;
+
+  analyser.getByteFrequencyData(dataArray);
+
+  const width = window.innerWidth;
+  const height = window.innerHeight;
+  const bassEnergy = averageRange(0, 18);
+  const midEnergy = averageRange(18, 90);
+  const threshold = 165;
+
+  ctx.fillStyle = "rgba(3, 3, 6, 0.18)";
+  ctx.fillRect(0, 0, width, height);
+
+  if (bassEnergy > threshold && bassCooldown <= 0) {
+    spawnRing(bassEnergy);
+    bassCooldown = 18;
+  }
+  bassCooldown--;
+
+  if (modeIndex === 0) drawTunnel(width, height, bassEnergy, midEnergy);
+  if (modeIndex === 1) drawSpectrum(width, height);
+  if (modeIndex === 2) drawPulseField(width, height, bassEnergy);
+
+  drawRings(width, height);
+}
+
+function changeMode(direction) {
+  modeIndex = (modeIndex + direction + modes.length) % modes.length;
+  modeLabel.textContent = modes[modeIndex];
+}
+
+function nextTheme() {
+  themeIndex = (themeIndex + 1) % themes.length;
+}
+
+function freezeFrame() {
+  frozen = !frozen;
+}
+
+const NeuralBand = {
+  onGesture(handler) {
+    window.addEventListener("keydown", (event) => {
+      if (event.key === "ArrowLeft") handler("swipe_left");
+      if (event.key === "ArrowRight") handler("swipe_right");
+      if (event.key.toLowerCase() === "t") handler("double_tap");
+      if (event.key === " ") handler("hold");
+    });
+  }
+};
+
+NeuralBand.onGesture((gesture) => {
+  switch (gesture) {
+    case "swipe_left":
+      changeMode(-1);
+      break;
+    case "swipe_right":
+      changeMode(1);
+      break;
+    case "double_tap":
+      nextTheme();
+      break;
+    case "hold":
+      freezeFrame();
+      break;
+  }
+});
+
+window.addEventListener("resize", resizeCanvas);
+startButton.addEventListener("click", () => {
+  startAudio().catch((error) => {
+    startButton.querySelector("span").textContent = "Microphone blocked";
+    console.error(error);
+  });
+});
+
+resizeCanvas();
+seedParticles();
+</script>
+</body>
+</html>

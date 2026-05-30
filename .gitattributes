@@ -1,0 +1,9 @@
+* text=auto
+*.html text
+*.css text
+*.js text
+*.java text
+*.md text
+*.json text
+*.yml text
+*.yaml text

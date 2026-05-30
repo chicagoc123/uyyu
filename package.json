@@ -1,0 +1,9 @@
+{
+  "name": "metapulse-visualizer",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "build": "rm -rf dist && mkdir -p dist && cp -R public/. dist/",
+    "vercel-build": "npm run build"
+  }
+}
